@@ -1,6 +1,14 @@
-// Firebase is initialized in `firebase-config.js` and `db` is exposed on `window.db`.
-// We keep a safe fallback to firebase.database() in case the config file wasn't loaded.
-const db = window.db || (typeof firebase !== 'undefined' ? firebase.database() : null);
+// Firebase is initialized in `firebase-config.js` and `auth`/`db`/`firestore` are exposed on `window`.
+// We keep safe fallbacks in case the config file wasn't loaded.
+const auth = window.auth || (typeof firebase !== 'undefined' && typeof firebase.auth === 'function' ? firebase.auth() : null);
+const db = window.db || (typeof firebase !== 'undefined' && typeof firebase.database === 'function' ? firebase.database() : null);
+const firestore = window.firestore || (typeof firebase !== 'undefined' && typeof firebase.firestore === 'function' ? firebase.firestore() : null);
+let currentAuthUser = null;
+let loggedInProfile = null; // { uid, name, key } resolved from Firestore `users`
+let profileLoading = false;
+let profileError = '';
+let actionMode = 'assign'; // 'assign' | 'delete'
+let appInitialized = false;
 
 const months = ["Januari", "Februari", "Maret", "April", "Mei", "Juni", "Juli", "Agustus", "September", "Oktober", "November", "Desember"];
 
@@ -67,6 +75,268 @@ const VALID_USERS = new Set([...users, 'none']);
 let firebaseConnected = false;
 // Keep logs only for this many days (remote + local)
 const LOG_RETENTION_DAYS = 15;
+
+// --- Theme Toggle Helper (Light / Dark Liquid Glass) ---
+function syncThemeIcons() {
+    const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+    const moon = document.getElementById('theme-icon-moon');
+    const sun = document.getElementById('theme-icon-sun');
+    if (moon) moon.style.display = isDark ? 'none' : 'block';
+    if (sun) sun.style.display = isDark ? 'block' : 'none';
+}
+
+function initThemeToggle() {
+    syncThemeIcons();
+    const btn = document.getElementById('theme-toggle-btn');
+    if (!btn || btn.dataset.boundTheme) return;
+    btn.dataset.boundTheme = '1';
+    btn.addEventListener('click', () => {
+        const isDark = document.documentElement.getAttribute('data-theme') === 'dark';
+        const next = isDark ? 'light' : 'dark';
+        if (next === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+        else document.documentElement.removeAttribute('data-theme');
+        try { localStorage.setItem('jadwal_theme', next); } catch (e) { }
+        syncThemeIcons();
+    });
+}
+
+// --- Accessible Liquid Glass Confirm Modal ---
+function showConfirm(message, options = {}) {
+    const overlay = document.getElementById('confirm-overlay');
+    const titleEl = document.getElementById('confirm-title');
+    const msgEl = document.getElementById('confirm-message');
+    const okBtn = document.getElementById('confirm-ok-btn');
+    const cancelBtn = document.getElementById('confirm-cancel-btn');
+
+    if (!overlay || !msgEl || !okBtn || !cancelBtn) {
+        return Promise.resolve(window.confirm(message));
+    }
+
+    return new Promise((resolve) => {
+        const prevActive = document.activeElement;
+        if (titleEl) titleEl.textContent = options.title || 'Konfirmasi';
+        msgEl.textContent = message;
+        okBtn.textContent = options.confirmText || 'Ya, Lanjutkan';
+        cancelBtn.textContent = options.cancelText || 'Batal';
+        okBtn.className = options.danger ? 'btn-danger' : 'btn-primary';
+
+        overlay.classList.add('is-open');
+        overlay.setAttribute('aria-hidden', 'false');
+        setTimeout(() => { try { okBtn.focus(); } catch (e) { } }, 20);
+
+        function cleanup(result) {
+            overlay.classList.remove('is-open');
+            overlay.setAttribute('aria-hidden', 'true');
+            okBtn.removeEventListener('click', onOk);
+            cancelBtn.removeEventListener('click', onCancel);
+            overlay.removeEventListener('click', onBackdrop);
+            document.removeEventListener('keydown', onKey);
+            if (prevActive && typeof prevActive.focus === 'function') {
+                try { prevActive.focus(); } catch (e) { }
+            }
+            resolve(result);
+        }
+
+        function onOk() { cleanup(true); }
+        function onCancel() { cleanup(false); }
+        function onBackdrop(e) { if (e.target === overlay) cleanup(false); }
+        function onKey(e) { if (e.key === 'Escape') cleanup(false); }
+
+        okBtn.addEventListener('click', onOk);
+        cancelBtn.addEventListener('click', onCancel);
+        overlay.addEventListener('click', onBackdrop);
+        document.addEventListener('keydown', onKey);
+    });
+}
+
+// --- Firestore Profile Resolution (users collection by uid) ---
+const FALLBACK_USER_PALETTE = ['#3b82f6', '#8b5cf6', '#10b981', '#f59e0b', '#ec4899', '#06b6d4', '#f97316', '#6366f1'];
+
+function pickFallbackColor(key) {
+    let hash = 0;
+    for (let i = 0; i < key.length; i++) {
+        hash = ((hash << 5) - hash) + key.charCodeAt(i);
+        hash |= 0;
+    }
+    return FALLBACK_USER_PALETTE[Math.abs(hash) % FALLBACK_USER_PALETTE.length];
+}
+
+function resolveUserKeyFromName(rawName) {
+    const clean = String(rawName || '').trim();
+    const slug = clean.toLowerCase().replace(/\s+/g, '-');
+    if (!slug) return '';
+    // Prefer an existing user key matching either the slug or display label
+    const matched = users.find(u => {
+        if (u.toLowerCase() === slug) return true;
+        const lbl = (userDataLabelMap[u] || u).trim().toLowerCase();
+        return lbl === clean.toLowerCase();
+    });
+    return matched || slug;
+}
+
+function ensureLoggedInUserRegistered() {
+    if (!loggedInProfile || !loggedInProfile.name) return;
+    const key = resolveUserKeyFromName(loggedInProfile.name);
+    if (!key) return;
+    loggedInProfile.key = key;
+
+    const rootStyle = getComputedStyle(document.documentElement);
+    const cssVar = rootStyle.getPropertyValue(`--${key}`).trim();
+    if (!users.includes(key)) {
+        users.push(key);
+        if (!userColors[key]) userColors[key] = cssVar || pickFallbackColor(key);
+        if (!userDataLabelMap[key]) userDataLabelMap[key] = loggedInProfile.name.toUpperCase();
+        saveUsersToStorage();
+    } else {
+        if (!userColors[key]) userColors[key] = cssVar || pickFallbackColor(key);
+        if (!userDataLabelMap[key]) userDataLabelMap[key] = loggedInProfile.name.toUpperCase();
+    }
+
+    selectedUser = actionMode === 'delete' ? 'none' : loggedInProfile.key;
+}
+
+function setActionMode(mode) {
+    actionMode = mode === 'delete' ? 'delete' : 'assign';
+    if (actionMode === 'delete') {
+        selectedUser = 'none';
+    } else {
+        selectedUser = loggedInProfile ? loggedInProfile.key : '';
+    }
+    const assignBtn = document.getElementById('mode-assign-btn');
+    const deleteBtn = document.getElementById('mode-delete-btn');
+    if (assignBtn) {
+        const isAssign = actionMode === 'assign';
+        assignBtn.classList.toggle('active', isAssign);
+        assignBtn.setAttribute('aria-pressed', isAssign ? 'true' : 'false');
+    }
+    if (deleteBtn) {
+        const isDelete = actionMode === 'delete';
+        deleteBtn.classList.toggle('active', isDelete);
+        deleteBtn.setAttribute('aria-pressed', isDelete ? 'true' : 'false');
+    }
+    updateActiveToolIndicator();
+}
+
+async function loadLoggedInUserProfile(authUser) {
+    if (!authUser) return;
+    profileLoading = true;
+    profileError = '';
+    loggedInProfile = null;
+    updateActiveToolIndicator();
+
+    if (!firestore) {
+        profileLoading = false;
+        profileError = 'Layanan Firestore tidak tersedia. Muat ulang halaman.';
+        updateActiveToolIndicator();
+        showToast(profileError, 'error');
+        return;
+    }
+
+    try {
+        let userDataDoc = null;
+        // 1. Query by field `uid == authUser.uid`
+        const querySnap = await firestore.collection('users')
+            .where('uid', '==', authUser.uid)
+            .limit(1)
+            .get();
+        if (!querySnap.empty) {
+            userDataDoc = querySnap.docs[0].data();
+        } else {
+            // 2. Fallback: document ID equals `authUser.uid`
+            const docSnap = await firestore.collection('users').doc(authUser.uid).get();
+            if (docSnap.exists) {
+                userDataDoc = docSnap.data();
+            }
+        }
+
+        const rawName = userDataDoc && typeof userDataDoc.name === 'string' ? userDataDoc.name.trim() : '';
+        if (!rawName) {
+            profileLoading = false;
+            profileError = 'Profil karyawan tidak ditemukan di Firestore untuk akun ini. Hubungi Admin.';
+            selectedUser = actionMode === 'delete' ? 'none' : '';
+            updateActiveToolIndicator();
+            showToast(profileError, 'warning', 6000);
+            return;
+        }
+
+        loggedInProfile = {
+            uid: authUser.uid,
+            name: rawName,
+            key: ''
+        };
+        profileLoading = false;
+        profileError = '';
+        ensureLoggedInUserRegistered();
+
+        const userEmailEl = document.getElementById('nav-user-email');
+        if (userEmailEl) {
+            userEmailEl.textContent = `${loggedInProfile.name} (${authUser.email || ''})`;
+            userEmailEl.title = `${loggedInProfile.name} — ${authUser.email || 'Akun aktif'}`;
+        }
+
+        setActionMode(actionMode);
+        renderUserOptions();
+        renderUserList();
+        renderCalendar();
+        updateDashboard();
+    } catch (err) {
+        console.error('loadLoggedInUserProfile failed', err);
+        profileLoading = false;
+        profileError = 'Gagal memuat profil karyawan dari Firestore.';
+        updateActiveToolIndicator();
+        showToast(profileError + (err && err.message ? ' (' + err.message + ')' : ''), 'error', 6000);
+    }
+}
+
+function isOwnedByLoggedInUser(ownerKey) {
+    if (!ownerKey || !loggedInProfile) return false;
+    const ownerNorm = String(ownerKey).trim().toLowerCase();
+    const activeKeyNorm = String(loggedInProfile.key || '').trim().toLowerCase();
+    if (activeKeyNorm && ownerNorm === activeKeyNorm) return true;
+    const ownerLabel = String(userDataLabelMap[ownerKey] || ownerKey).trim().toLowerCase();
+    const profileName = String(loggedInProfile.name || '').trim().toLowerCase();
+    return Boolean(profileName && ownerLabel === profileName);
+}
+
+// --- Active Tool Indicator ---
+function updateActiveToolIndicator() {
+    const dot = document.getElementById('active-tool-dot');
+    const text = document.getElementById('active-tool-text');
+    const assignDot = document.getElementById('mode-assign-dot');
+    const assignLabel = document.getElementById('mode-assign-label');
+
+    if (profileLoading) {
+        if (dot) dot.style.background = 'var(--warning)';
+        if (text) text.textContent = 'Memuat profil karyawan...';
+        if (assignLabel) assignLabel.textContent = 'Isi Jadwal';
+        return;
+    }
+
+    if (!loggedInProfile) {
+        if (dot) dot.style.background = 'var(--danger)';
+        if (text) text.textContent = 'Profil tidak ditemukan';
+        if (assignDot) assignDot.style.background = 'var(--text-muted)';
+        if (assignLabel) assignLabel.textContent = 'Isi Jadwal';
+        return;
+    }
+
+    const label = userDataLabelMap[loggedInProfile.key] || loggedInProfile.name.toUpperCase();
+    const color = userColors[loggedInProfile.key]
+        || getComputedStyle(document.documentElement).getPropertyValue(`--${loggedInProfile.key}`).trim()
+        || 'var(--accent-primary)';
+
+    if (assignDot) assignDot.style.background = color;
+    if (assignLabel) assignLabel.textContent = `Isi Jadwal (${label})`;
+
+    if (actionMode === 'delete' || selectedUser === 'none') {
+        if (dot) dot.style.background = 'var(--danger)';
+        if (text) text.textContent = `Mode Hapus · ${label}`;
+        return;
+    }
+
+    if (dot) dot.style.background = color;
+    if (text) text.textContent = `Masuk sebagai: ${label}`;
+}
 
 // Fungsi untuk mengganti tahun dari dropdown navbar
 function changeYear(yearVal) {
@@ -208,10 +478,16 @@ function renderLogs(limit = 50) {
     }
 
     const list = filtered.slice(0, limit);
+    if (!list.length) {
+        const empty = document.createElement('div');
+        empty.className = 'logs-empty';
+        empty.textContent = 'Belum ada riwayat perubahan yang sesuai filter.';
+        container.appendChild(empty);
+        return;
+    }
     list.forEach(l => {
         const item = document.createElement('div'); item.className = 'log-item';
         const left = document.createElement('div'); left.className = 'left';
-        const t = document.createElement('div'); t.className = 'time'; t.innerText = new Date(l.ts).toLocaleString();
         const msg = document.createElement('div'); msg.className = 'msg';
         let human = '';
         if (l.action === 'set') human = `${(l.subject || '').toUpperCase()} ditambahkan pada ${l.date}`;
@@ -221,13 +497,19 @@ function renderLogs(limit = 50) {
         else if (l.action === 'user:delete') human = `Hapus user ${(l.subject || '').toUpperCase()}`;
         else human = `${l.action} ${l.subject || ''} ${l.date || ''}`;
         msg.innerText = human;
-        left.appendChild(t); left.appendChild(msg);
-        const right = document.createElement('div');
-        const badge = document.createElement('div'); badge.className = 'action'; badge.innerText = l.pending ? 'PENDING' : (l.action || 'LOG');
+        const t = document.createElement('div'); t.className = 'time'; t.innerText = new Date(l.ts).toLocaleString('id-ID');
+        left.appendChild(msg); left.appendChild(t);
+        const right = document.createElement('div'); right.className = 'right';
+        const badge = document.createElement('div');
+        const actionCls = l.pending
+            ? 'is-pending'
+            : (l.action === 'remove' ? 'is-remove' : (l.action === 'user:delete' ? 'is-delete' : (l.action === 'set' ? 'is-set' : (l.action === 'user:add' ? 'is-add' : ''))));
+        badge.className = `action ${actionCls}`.trim();
+        badge.innerText = l.pending ? 'PENDING' : (l.action || 'LOG');
         right.appendChild(badge);
         // If entry is pending, add a Retry button
         if (l.pending) {
-            const retry = document.createElement('button'); retry.className = 'btn-retry'; retry.innerText = 'Coba Ulang';
+            const retry = document.createElement('button'); retry.type = 'button'; retry.className = 'btn-retry'; retry.innerText = 'Coba Ulang';
             retry.onclick = (ev) => { ev.stopPropagation(); try { retryPendingLog(l); } catch (e) { console.warn(e); } };
             right.appendChild(retry);
         }
@@ -242,7 +524,15 @@ function writeFirebasePush(path, value) {
 }
 
 function addLogEntry(dateId, action, subject, meta) {
-    const entry = { ts: Date.now(), date: dateId || null, action: action, subject: subject || null, meta: meta || {}, source: 'client' };
+    const entry = {
+        ts: Date.now(),
+        date: dateId || null,
+        action: action,
+        subject: subject || null,
+        actor: currentAuthUser ? currentAuthUser.email : null,
+        meta: meta || {},
+        source: 'client'
+    };
     try {
         localLogs.unshift(entry);
         if (localLogs.length > 500) localLogs = localLogs.slice(0, 500);
@@ -269,10 +559,14 @@ function monitorFirebaseConnection() {
             // update small UI indicator if present
             try {
                 const el = document.getElementById('firebase-status');
+                const labelEl = document.getElementById('firebase-status-label');
                 if (el) {
                     el.classList.toggle('online', firebaseConnected);
                     el.classList.toggle('offline', !firebaseConnected);
                     el.title = firebaseConnected ? 'Firebase: connected' : 'Firebase: disconnected';
+                }
+                if (labelEl) {
+                    labelEl.textContent = firebaseConnected ? 'Online' : 'Offline';
                 }
             } catch (e) { /* ignore DOM timing issues */ }
         });
@@ -310,111 +604,179 @@ function renderCalendar() {
     const container = document.getElementById('calendar-container');
     console.log('renderCalendar() called for year:', currentYear, 'db available:', !!db);
     container.innerHTML = '';
+
+    const today = new Date();
+    const todayId = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, '0')}-${String(today.getDate()).padStart(2, '0')}`;
+    const rootStyle = getComputedStyle(document.documentElement);
+
     for (let m = 0; m < 12; m++) {
         const box = document.createElement('div');
         box.className = 'month-box';
-        box.innerHTML = `<div class="month-title">${months[m]} ${currentYear}</div>`;
+        box.innerHTML = `<div class="month-title"><span>${months[m]}</span><span class="month-title-year">${currentYear}</span></div>`;
         const daysDiv = document.createElement('div');
         daysDiv.className = 'days';
-        ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"].forEach(d => daysDiv.innerHTML += `<div class="day-lbl">${d}</div>`);
+        ["Min", "Sen", "Sel", "Rab", "Kam", "Jum", "Sab"].forEach((d, idx) => {
+            daysDiv.innerHTML += `<div class="day-lbl${idx === 0 ? ' is-sunday' : ''}">${d}</div>`;
+        });
         const firstDay = new Date(currentYear, m, 1).getDay();
         const totalDays = new Date(currentYear, m + 1, 0).getDate();
-        for (let i = 0; i < firstDay; i++) daysDiv.innerHTML += `<div class="day empty"></div>`;
+        for (let i = 0; i < firstDay; i++) daysDiv.innerHTML += `<div class="day empty" aria-hidden="true"></div>`;
         for (let d = 1; d <= totalDays; d++) {
             const dateId = `${currentYear}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            const dayOfWeek = new Date(currentYear, m, d).getDay();
             const dayEl = document.createElement('div');
             dayEl.className = 'day';
+            dayEl.setAttribute('role', 'button');
+            dayEl.setAttribute('tabindex', '0');
+
+            if (dayOfWeek === 0 || dayOfWeek === 6) dayEl.classList.add('is-weekend');
+            if (dateId === todayId) dayEl.classList.add('is-today');
 
             const userData = allData[dateId];
             const holidayName = nationalHolidays[dateId];
+            const displayUser = userData
+                ? ((userDataLabelMap && userDataLabelMap[userData]) ? userDataLabelMap[userData] : userData.toUpperCase())
+                : '';
 
-            // A. Atur Background jika dipilih karyawan
+            // A. Atur Background dan kontras teks otomatis jika dipilih karyawan
             if (userData) {
-                const cssClassName = `bg-${userData}`;
-                if (document.querySelector(`.${cssClassName}`) !== null) {
-                    dayEl.classList.add(cssClassName);
-                } else if (userColors[userData]) {
-                    dayEl.style.background = userColors[userData];
-                    dayEl.style.color = '#fff';
+                dayEl.classList.add('has-user');
+                const bgHex = userColors[userData] || rootStyle.getPropertyValue(`--${userData}`).trim() || '#3b82f6';
+                dayEl.style.background = bgHex;
+                try {
+                    const rec = recommendedTextColor(bgHex);
+                    dayEl.style.color = rec === '#000000' ? '#0f172a' : '#ffffff';
+                } catch (e) {
+                    dayEl.style.color = '#ffffff';
                 }
             }
 
-            // B. Atur Warna Angka jika Libur Nasional
+            // B. Tandai Libur Nasional secara semantik
             if (holidayName) {
-                dayEl.style.color = "red";
-                dayEl.style.fontWeight = "bold";
+                dayEl.classList.add('is-holiday');
                 dayEl.title = holidayName;
             }
 
-            // C. Tampilkan keduanya secara bertumpuk (Stacked)
+            dayEl.setAttribute('aria-label', `${d} ${months[m]} ${currentYear}${holidayName ? ', ' + holidayName : ''}${displayUser ? ', libur ' + displayUser : ''}`);
+
+            // C. Tampilkan tanggal, libur nasional, dan nama karyawan
             dayEl.innerHTML = `
-                <span class="date-num" style="${holidayName ? 'color: red; font-weight: bold;' : ''}">${d}</span>
+                <span class="date-num">${d}</span>
                 <div class="label-container">
                     ${holidayName ? `<span class="holiday-label">${holidayName}</span>` : ''}
-                    ${userData ? `<span class="user-label">${(userDataLabelMap && userDataLabelMap[userData]) ? userDataLabelMap[userData] : userData.toUpperCase()}</span>` : ''}
+                    ${userData ? `<span class="user-label">${displayUser}</span>` : ''}
                 </div>
             `;
 
-            dayEl.onclick = () => {
-                // 0. VALIDASI: Pastikan user sudah memilih nama karyawan atau tombol Hapus
-                if (!selectedUser) {
-                    showToast('Pilih nama karyawan terlebih dahulu!', 'warning');
+            const handleSelectDay = async () => {
+                // 0. VALIDASI PROFIL FIRESTORE USER YANG LOGIN
+                if (profileLoading) {
+                    showToast('Sedang memuat profil karyawan Anda...', 'info');
+                    return;
+                }
+                if (!loggedInProfile || !loggedInProfile.key) {
+                    showToast(profileError || 'Profil karyawan belum terdaftar di Firestore. Hubungi Admin.', 'error');
                     return;
                 }
 
-                // 1. LOGIKA HAPUS (HARUS DI PALING ATAS)
-                if (selectedUser === 'none') {
+                const activeKey = loggedInProfile.key;
+                const activeLabel = userDataLabelMap[activeKey] || loggedInProfile.name.toUpperCase();
+
+                // 1. MODE HAPUS JADWAL (hanya boleh menghapus jadwal milik sendiri)
+                if (actionMode === 'delete' || selectedUser === 'none') {
                     if (allData[dateId]) {
-                        const yakinHapus = confirm(`Apakah anda tidak jadi libur di tanggal ${d} ${months[m]} ${currentYear}?`);
+                        const existingKey = allData[dateId];
+                        const existingLabel = userDataLabelMap[existingKey] || existingKey.toUpperCase();
+                        if (!isOwnedByLoggedInUser(existingKey)) {
+                            showToast(`Anda hanya dapat menghapus jadwal milik sendiri (${activeLabel}). Tanggal ini milik ${existingLabel}.`, 'warning');
+                            return;
+                        }
+                        const yakinHapus = await showConfirm(
+                            `Apakah Anda yakin membatalkan jadwal libur Anda (${activeLabel}) pada tanggal ${d} ${months[m]} ${currentYear}?`,
+                            { title: 'Batalkan Jadwal Libur', confirmText: 'Ya, Hapus', danger: true }
+                        );
                         if (yakinHapus) {
                             writeFirebaseRemove('holidays/' + dateId)
-                                .then(() => { addLogEntry(dateId, 'remove', null); })
+                                .then(() => { addLogEntry(dateId, 'remove', existingKey); })
                                 .catch(() => {
                                     if (allData[dateId]) delete allData[dateId];
                                     renderCalendar();
                                     updateDashboard();
-                                    addLogEntry(dateId, 'remove', null, { pending: true });
+                                    addLogEntry(dateId, 'remove', existingKey, { pending: true });
                                 });
                         }
+                    } else {
+                        showToast('Tidak ada jadwal libur pada tanggal ini.', 'info');
                     }
                     return;
                 }
 
-                // 2. CEK APAKAH TANGGAL SUDAH DIISI ORANG LAIN
-                if (allData[dateId] && allData[dateId] !== selectedUser) {
-                    showToast(`Tanggal ini sudah diambil oleh ${allData[dateId].toUpperCase()}. Gunakan 'Hapus' terlebih dahulu jika ingin mengganti.`, 'warning');
+                // 2. KLIK ULANG TANGGAL MILIK SENDIRI -> LANGSUNG KONFIRMASI BATALKAN
+                if (isOwnedByLoggedInUser(allData[dateId])) {
+                    const yakinBatal = await showConfirm(
+                        `Batalkan jadwal libur Anda (${activeLabel}) pada tanggal ${d} ${months[m]} ${currentYear}?`,
+                        { title: 'Batalkan Jadwal Libur', confirmText: 'Ya, Batalkan', danger: true }
+                    );
+                    if (yakinBatal) {
+                        writeFirebaseRemove('holidays/' + dateId)
+                            .then(() => { addLogEntry(dateId, 'remove', activeKey); })
+                            .catch(() => {
+                                if (allData[dateId]) delete allData[dateId];
+                                renderCalendar();
+                                updateDashboard();
+                                addLogEntry(dateId, 'remove', activeKey, { pending: true });
+                            });
+                    }
                     return;
                 }
 
-                // 3. HITUNG KUOTA BULANAN
+                // 3. CEK APAKAH TANGGAL SUDAH DIISI ORANG LAIN
+                if (allData[dateId] && allData[dateId] !== activeKey) {
+                    const ownerLabel = userDataLabelMap[allData[dateId]] || allData[dateId].toUpperCase();
+                    showToast(`Tanggal ini sudah diambil oleh ${ownerLabel}.`, 'warning');
+                    return;
+                }
+
+                // 4. HITUNG KUOTA BULANAN USER YANG LOGIN
                 let count = 0;
                 const currentMonthPrefix = `${currentYear}-${String(m + 1).padStart(2, '0')}`;
 
                 Object.keys(allData).forEach(date => {
-                    if (date.startsWith(currentMonthPrefix) && allData[date] === selectedUser) {
+                    if (date.startsWith(currentMonthPrefix) && allData[date] === activeKey) {
                         count++;
                     }
                 });
 
-                // 4. VALIDASI MAKSIMAL 5 HARI
-                if (count >= MAX_PER_MONTH && allData[dateId] !== selectedUser) {
-                    showToast(`Karyawan ${selectedUser.toUpperCase()} sudah mencapai maksimal libur (${MAX_PER_MONTH} hari) di bulan ${months[m]} ${currentYear}!`, 'warning');
+                // 5. VALIDASI MAKSIMAL 5 HARI
+                if (count >= MAX_PER_MONTH) {
+                    showToast(`${activeLabel} sudah mencapai maksimal libur (${MAX_PER_MONTH} hari) di bulan ${months[m]} ${currentYear}!`, 'warning');
                     return;
                 }
 
-                // 5. KONFIRMASI SIMPAN
-                const yakinLibur = confirm(`Apakah anda libur pada tanggal ${d} ${months[m]} ${currentYear}?`);
+                // 6. KONFIRMASI SIMPAN OTOMATIS ATAS NAMA USER LOGIN
+                const yakinLibur = await showConfirm(
+                    `Tetapkan jadwal libur untuk ${activeLabel} pada tanggal ${d} ${months[m]} ${currentYear}?`,
+                    { title: 'Konfirmasi Jadwal Libur', confirmText: 'Ya, Simpan' }
+                );
                 if (yakinLibur) {
-                    writeFirebaseSet('holidays/' + dateId, selectedUser)
+                    writeFirebaseSet('holidays/' + dateId, activeKey)
                         .then(() => {
-                            addLogEntry(dateId, 'set', selectedUser);
+                            addLogEntry(dateId, 'set', activeKey);
                         })
                         .catch(() => {
-                            allData[dateId] = selectedUser;
+                            allData[dateId] = activeKey;
                             renderCalendar();
                             updateDashboard();
-                            addLogEntry(dateId, 'set', selectedUser, { pending: true });
+                            addLogEntry(dateId, 'set', activeKey, { pending: true });
                         });
+                }
+            };
+
+            dayEl.onclick = handleSelectDay;
+            dayEl.onkeydown = (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                    e.preventDefault();
+                    handleSelectDay();
                 }
             };
 
@@ -427,12 +789,7 @@ function renderCalendar() {
     // If nothing was appended (unexpected), show fallback message for debugging
     if (!container.hasChildNodes()) {
         const msg = document.createElement('div');
-        msg.style.padding = '40px';
-        msg.style.textAlign = 'center';
-        msg.style.color = '#64748b';
-        msg.style.background = '#fff';
-        msg.style.borderRadius = '12px';
-        msg.style.border = '1px solid #e2e8f0';
+        msg.className = 'glass-card logs-empty';
         msg.innerText = 'Kalender tidak tersedia — buka Console (F12) untuk melihat error.';
         container.appendChild(msg);
         console.warn('renderCalendar: no month boxes rendered');
@@ -459,58 +816,60 @@ function ensureInitialView() {
         }
     }
 
-    // Sync nav-item active state with views
-    const control = document.getElementById('nav-control');
-    const dashboard = document.getElementById('nav-dashboard');
-    if (document.getElementById('control-view').classList.contains('active')) {
-        if (control) control.classList.add('active');
-        if (dashboard) dashboard.classList.remove('active');
-    } else if (document.getElementById('dashboard-view').classList.contains('active')) {
-        if (dashboard) dashboard.classList.add('active');
-        if (control) control.classList.remove('active');
-    }
+    // Sync nav-item & desktop nav-pill active state with views
+    const isControl = document.getElementById('control-view').classList.contains('active');
+    const isDashboard = document.getElementById('dashboard-view').classList.contains('active');
+    const pairs = [
+        ['nav-control', isControl],
+        ['nav-dashboard', isDashboard],
+        ['nav-pill-control', isControl],
+        ['nav-pill-dashboard', isDashboard]
+    ];
+    pairs.forEach(([id, active]) => {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.classList.toggle('active', active);
+        if (el.getAttribute('role') === 'tab') {
+            el.setAttribute('aria-selected', active ? 'true' : 'false');
+        }
+    });
 }
 
-// Render employee option buttons dynamically (initial + added users)
+// Render employee color legend chips (non-interactive; logged-in user is auto-selected via Firestore)
 function renderUserOptions() {
     const container = document.querySelector('.options-container');
     if (!container) return;
-    // Remove existing dynamic .opt but keep the static 'Hapus' (btn-delete) if present
-    container.querySelectorAll('.opt').forEach(el => {
-        if (!el.classList.contains('btn-delete')) el.remove();
-    });
+    container.innerHTML = '';
 
+    const rootStyle = getComputedStyle(document.documentElement);
     users.forEach(u => {
+        const isSelf = !!(loggedInProfile && loggedInProfile.key === u);
         const el = document.createElement('div');
-        el.className = 'opt';
-        if (selectedUser === u) el.classList.add('active');
+        el.className = 'legend-chip' + (isSelf ? ' is-self' : '');
         el.dataset.user = u;
+
         const dot = document.createElement('span');
         dot.className = 'dot';
-        // If we have a CSS variable for the user, use it; otherwise set background via style
-        const cssVar = getComputedStyle(document.documentElement).getPropertyValue(`--${u}`).trim();
-        if (cssVar) {
-            dot.style.background = cssVar;
-        } else if (userColors[u]) {
-            dot.style.background = userColors[u];
-        }
+        dot.setAttribute('aria-hidden', 'true');
+        const cssVar = rootStyle.getPropertyValue(`--${u}`).trim();
+        dot.style.background = userColors[u] || cssVar || '#64748b';
         el.appendChild(dot);
-        const label = document.createTextNode(' ' + (userDataLabelMap[u] || u.toUpperCase()));
+
+        const label = document.createElement('span');
+        label.textContent = userDataLabelMap[u] || u.toUpperCase();
         el.appendChild(label);
-        // Insert before the delete button if exists
-        const deleteBtn = container.querySelector('.btn-delete');
-        if (deleteBtn) container.insertBefore(el, deleteBtn);
-        else container.appendChild(el);
+
+        if (isSelf) {
+            const tag = document.createElement('span');
+            tag.className = 'legend-self-tag';
+            tag.textContent = 'Anda';
+            el.appendChild(tag);
+        }
+
+        container.appendChild(el);
     });
 
-    // Reattach handlers: for normal opts and for the delete button
-    container.querySelectorAll('.opt').forEach(opt => {
-        opt.onclick = function () {
-            document.querySelectorAll('.opt').forEach(o => o.classList.remove('active'));
-            this.classList.add('active');
-            selectedUser = this.dataset.user;
-        };
-    });
+    updateActiveToolIndicator();
 }
 
 // Contrast utilities (WCAG) — return contrast ratio and recommended text color
@@ -574,8 +933,12 @@ function renderUserList() {
             if (cancelBtn) cancelBtn.style.display = 'inline-block';
         };
 
-        delBtn.onclick = () => {
-            if (confirm(`Hapus user ${u}?`)) {
+        delBtn.onclick = async () => {
+            const ok = await showConfirm(
+                `Hapus karyawan ${(userDataLabelMap[u] || u.toUpperCase())} beserta seluruh jadwal liburnya?`,
+                { title: 'Hapus Karyawan', confirmText: 'Ya, Hapus', danger: true }
+            );
+            if (ok) {
                 deleteUser(u);
             }
         };
@@ -614,9 +977,12 @@ function loadSavedUsers() {
                     users = mergedUsers;
                     userColors = Object.assign({}, userColors, colors);
                     userDataLabelMap = Object.assign({}, userDataLabelMap, labels);
+                    ensureLoggedInUserRegistered();
                     saveUsersToStorage();
                     renderUserOptions();
                     renderUserList();
+                    renderCalendar();
+                    updateDashboard();
                 }
             }).catch(e => console.warn('loadSavedUsers firebase read failed', e));
         }
@@ -631,12 +997,13 @@ function loadSavedUsers() {
     } catch (e) { console.warn('loadSavedUsers error', e); }
 }
 
-// Save users/colors/labels to localStorage
-function saveUsersToStorage() {
+// Save users/colors/labels to localStorage (and optionally sync to RTDB)
+function saveUsersToStorage(options = {}) {
+    const syncRemote = options.syncRemote !== false;
     try {
         localStorage.setItem('jadwal_users', JSON.stringify({ users, colors: userColors, labels: userDataLabelMap }));
         // Also persist to Firebase for cross-client sync
-        if (db) {
+        if (syncRemote && db) {
             const obj = {};
             users.forEach(u => {
                 obj[u] = { label: userDataLabelMap[u] || u.toUpperCase(), color: userColors[u] || '#777' };
@@ -725,11 +1092,31 @@ function updateDashboard() {
             if (counts[user] !== undefined) counts[user]++;
         }
     });
+    const rootStyle = getComputedStyle(document.documentElement);
     users.forEach(u => {
+        const count = counts[u] || 0;
+        const pct = Math.min(100, Math.round((count / MAX_PER_MONTH) * 100));
+        const color = userColors[u] || rootStyle.getPropertyValue(`--${u}`).trim() || '#3b82f6';
+        const isFull = count >= MAX_PER_MONTH;
+
         const card = document.createElement('div');
         card.className = 'stat-card';
-        card.style.borderLeftColor = userColors[u] || `var(--${u})`;
-        card.innerHTML = `<h4>${(userDataLabelMap[u] || u).toUpperCase()}</h4><div class="count">${counts[u]}</div><small style="color:#94a3b8">HARI LIBUR (${currentYear})</small>`;
+        card.innerHTML = `
+            <div class="stat-card-top">
+                <div class="stat-user-meta">
+                    <span class="stat-dot" style="background:${color}" aria-hidden="true"></span>
+                    <h4>${(userDataLabelMap[u] || u).toUpperCase()}</h4>
+                </div>
+                <span class="stat-quota-badge${isFull ? ' is-full' : ''}">${count}/${MAX_PER_MONTH}</span>
+            </div>
+            <div class="stat-card-value">
+                <span class="count">${count}</span>
+                <span class="count-unit">hari libur · ${currentYear}</span>
+            </div>
+            <div class="stat-progress-track" aria-hidden="true">
+                <div class="stat-progress-bar" style="width:${pct}%; background:${color};"></div>
+            </div>
+        `;
         container.appendChild(card);
     });
 }
@@ -807,14 +1194,13 @@ function init() {
     });
     filterMonth.value = String(new Date().getMonth() + 1).padStart(2, '0');
 
-    document.querySelectorAll('.opt').forEach(opt => {
-        opt.onclick = function () {
-            document.querySelectorAll('.opt').forEach(o => o.classList.remove('active'));
-            this.classList.add('active');
-            selectedUser = this.dataset.user;
-        };
-    });
-    // Render dynamic user options based on saved or default users
+    const modeAssignBtn = document.getElementById('mode-assign-btn');
+    const modeDeleteBtn = document.getElementById('mode-delete-btn');
+    if (modeAssignBtn) modeAssignBtn.onclick = () => setActionMode('assign');
+    if (modeDeleteBtn) modeDeleteBtn.onclick = () => setActionMode('delete');
+    setActionMode('assign');
+
+    // Render employee color legend based on saved or default users
     renderUserOptions();
     // Render settings user list (if present in DOM)
     renderUserList();
@@ -831,7 +1217,10 @@ function init() {
 
     // Wire settings drawer toggle buttons.
     const openBtn = document.getElementById('open-settings-btn');
+    const navPillSettings = document.getElementById('nav-pill-settings');
     function showDrawer() {
+        const dd = document.getElementById('myDropdown');
+        if (dd) dd.classList.remove('show');
         const overlayEl = document.getElementById('settings-overlay');
         const drawerEl = document.getElementById('settings-drawer');
         try { renderUserOptions(); } catch (e) { /* ignore if not present yet */ }
@@ -846,9 +1235,10 @@ function init() {
         if (drawerEl) drawerEl.setAttribute('aria-hidden', 'true');
     }
     if (openBtn) openBtn.onclick = showDrawer;
+    if (navPillSettings) navPillSettings.onclick = showDrawer;
     document.addEventListener('click', (e) => {
-        const id = e.target && e.target.id;
-        if (id === 'close-settings-btn' || id === 'settings-overlay') {
+        if (!e.target) return;
+        if (e.target.id === 'settings-overlay' || (e.target.closest && e.target.closest('#close-settings-btn'))) {
             hideDrawer();
         }
     });
@@ -857,7 +1247,7 @@ function init() {
     // Hook up add-user UI
     const addBtn = document.getElementById('add-user-btn');
     if (addBtn) {
-        addBtn.onclick = () => {
+        addBtn.onclick = async () => {
             const nameEl = document.getElementById('new-user-name');
             const labelEl = document.getElementById('new-user-label');
             const colorEl = document.getElementById('new-user-color');
@@ -878,7 +1268,8 @@ function init() {
                 const recommended = recommendedTextColor(color);
                 const ratio = contrastRatio(color, recommended === '#ffffff' ? '#ffffff' : '#000000');
                 if (ratio < 3) {
-                    if (!confirm('Kontras warna rendah (kurang dari 3:1). Tetap lanjut?')) return;
+                    const proceed = await showConfirm('Kontras warna rendah (kurang dari 3:1). Tetap lanjut?', { title: 'Kontras Warna Rendah' });
+                    if (!proceed) return;
                 }
                 const res = addUser(name, label, color);
                 if (!res.ok) showToast(res.msg, 'error');
@@ -948,10 +1339,12 @@ function init() {
             users = loadedUsers;
             userColors = Object.assign({}, userColors, colors);
             userDataLabelMap = Object.assign({}, userDataLabelMap, labels);
-            saveUsersToStorage();
+            ensureLoggedInUserRegistered();
+            saveUsersToStorage({ syncRemote: false });
             renderUserOptions();
             renderUserList();
             renderCalendar();
+            updateDashboard();
             try {
                 const uf = document.getElementById('log-filter-user');
                 if (uf) {
@@ -969,17 +1362,87 @@ function init() {
     // Run one-time remote pruning to enforce retention policy
     try { pruneOldLogsRemote(); } catch (e) { console.warn('initial prune failed', e); }
 }
-init();
+
+function detachFirebaseListeners() {
+    if (!db) return;
+    try { db.ref('.info/connected').off(); } catch (e) { /* ignore */ }
+    try { db.ref('audit/logs').off(); } catch (e) { /* ignore */ }
+    try { db.ref('holidays').off(); } catch (e) { /* ignore */ }
+    try { db.ref('settings/users').off(); } catch (e) { /* ignore */ }
+}
+
+async function logout() {
+    const dd = document.getElementById("myDropdown");
+    if (dd) dd.classList.remove("show");
+    const ok = await showConfirm('Apakah Anda yakin ingin keluar dari sesi saat ini?', {
+        title: 'Keluar Akun',
+        confirmText: 'Ya, Keluar',
+        danger: true
+    });
+    if (!ok) return;
+    detachFirebaseListeners();
+    if (auth) {
+        auth.signOut()
+            .then(() => {
+                window.location.replace('login.html');
+            })
+            .catch(err => {
+                console.warn('Logout failed', err);
+                showToast('Gagal keluar: ' + (err && err.message ? err.message : err), 'error');
+            });
+    } else {
+        window.location.replace('login.html');
+    }
+}
+
+initThemeToggle();
+
+function startAppWithAuthGuard() {
+    if (!auth) {
+        window.location.replace('login.html');
+        return;
+    }
+    auth.onAuthStateChanged((user) => {
+        if (!user) {
+            currentAuthUser = null;
+            loggedInProfile = null;
+            selectedUser = '';
+            actionMode = 'assign';
+            detachFirebaseListeners();
+            window.location.replace('login.html');
+            return;
+        }
+        currentAuthUser = user;
+        const userEmailEl = document.getElementById('nav-user-email');
+        if (userEmailEl) {
+            userEmailEl.textContent = user.email || '';
+            userEmailEl.title = user.email || 'Akun aktif';
+        }
+        document.body.classList.remove('auth-pending');
+        const loader = document.getElementById('auth-guard-loader');
+        if (loader) loader.style.display = 'none';
+
+        if (!appInitialized) {
+            appInitialized = true;
+            init();
+        }
+        loadLoggedInUserProfile(user);
+    });
+}
+startAppWithAuthGuard();
 
 // Fungsi untuk membuka/menutup dropdown
 function toggleDropdown() {
     const dropdown = document.getElementById("myDropdown");
-    dropdown.classList.toggle("show");
+    const trigger = document.getElementById("menu-trigger-btn");
+    if (!dropdown) return;
+    const isOpen = dropdown.classList.toggle("show");
+    if (trigger) trigger.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
 }
 
 // Menutup dropdown jika user mengklik area lain di layar
-window.onclick = function (event) {
-    if (!event.target.matches('.dropbtn')) {
+window.addEventListener('click', function (event) {
+    if (!event.target || !event.target.closest || !event.target.closest('.dropbtn')) {
         const dropdowns = document.getElementsByClassName("dropdown-content");
         for (let i = 0; i < dropdowns.length; i++) {
             let openDropdown = dropdowns[i];
@@ -987,32 +1450,41 @@ window.onclick = function (event) {
                 openDropdown.classList.remove('show');
             }
         }
+        const trigger = document.getElementById("menu-trigger-btn");
+        if (trigger) trigger.setAttribute('aria-expanded', 'false');
     }
-}
+});
 
 // Fungsi switchView yang sudah disempurnakan
 function switchView(viewId) {
-    document.getElementById('control-view').style.display = 'none';
-    document.getElementById('dashboard-view').style.display = 'none';
+    const cv = document.getElementById('control-view');
+    const dv = document.getElementById('dashboard-view');
+    if (cv) { cv.style.display = 'none'; cv.classList.remove('active'); }
+    if (dv) { dv.style.display = 'none'; dv.classList.remove('active'); }
 
     const el = document.getElementById(viewId);
-    if (el) el.style.display = 'block';
+    if (el) { el.style.display = 'block'; el.classList.add('active'); }
 
-    document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
-    if (viewId === 'control-view') {
-        const nav = document.getElementById('nav-control');
-        if (nav) nav.classList.add('active');
-    } else if (viewId === 'dashboard-view') {
-        const nav = document.getElementById('nav-dashboard');
-        if (nav) nav.classList.add('active');
-    }
+    const isControl = viewId === 'control-view';
+    const isDashboard = viewId === 'dashboard-view';
 
-    if (viewId === 'dashboard-view') {
+    [['nav-control', isControl], ['nav-dashboard', isDashboard], ['nav-pill-control', isControl], ['nav-pill-dashboard', isDashboard]].forEach(([id, active]) => {
+        const node = document.getElementById(id);
+        if (!node) return;
+        node.classList.toggle('active', active);
+        if (node.getAttribute('role') === 'tab') {
+            node.setAttribute('aria-selected', active ? 'true' : 'false');
+        }
+    });
+
+    if (isDashboard) {
         updateDashboard();
     }
 
     const dd = document.getElementById("myDropdown");
     if (dd) dd.classList.remove("show");
+    const trigger = document.getElementById("menu-trigger-btn");
+    if (trigger) trigger.setAttribute('aria-expanded', 'false');
 
     try {
         const overlay = document.getElementById('settings-overlay');

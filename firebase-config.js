@@ -12,8 +12,10 @@ const firebaseConfig = {
 };
 
 firebase.initializeApp(firebaseConfig);
-// Expose the database instance on `window` to avoid duplicate declarations
-window.db = firebase.database();
+// Expose Firebase instances on `window` to avoid duplicate declarations
+window.auth = typeof firebase.auth === 'function' ? firebase.auth() : null;
+window.db = typeof firebase.database === 'function' ? firebase.database() : null;
+window.firestore = typeof firebase.firestore === 'function' ? firebase.firestore() : null;
 
 // Optional: export for module systems (not used in this plain script setup)
 // export { firebaseConfig, db };

@@ -3,138 +3,318 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Jadwal Libur Karyawan</title>
-    <link rel="icon" href="data:image/svg+xml,<svg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 100 100%22><text y=%22.9em%22 font-size=%2290%22>🔵</text></svg>">
+    <title>Jadwal Libur Karyawan — PT. Aplikasi Kreasi Asia</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%232563eb'/%3E%3Crect x='7' y='9' width='18' height='16' rx='3' fill='none' stroke='white' stroke-width='2'/%3E%3Cpath d='M11 6v4M21 6v4M7 14h18' stroke='white' stroke-width='2' stroke-linecap='round'/%3E%3C/svg%3E">
+    <script>
+        (function () {
+            try {
+                var saved = localStorage.getItem('jadwal_theme');
+                var prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+                var theme = saved || (prefersDark ? 'dark' : 'light');
+                if (theme === 'dark') document.documentElement.setAttribute('data-theme', 'dark');
+            } catch (e) {}
+        })();
+    </script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-auth-compat.js"></script>
     <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-database-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.22.0/firebase-firestore-compat.js"></script>
     <link rel="stylesheet" href="styles.css">
 </head>
-<body>
-    <nav style="display: flex; justify-content: flex-end; align-items: center; padding: 0 20px; background: #1e293b; height: 60px; position: fixed; top: 0; left: 0; width: 100%; z-index: 10000;">
-        <div style="color: white; font-weight: bold; margin-right: auto; display:flex; align-items:center; gap:10px;">
-            <span id="site-title" role="button" tabindex="0" title="Buka Penjadwalan" style="cursor:pointer">JADWAL LIBUR</span>
-            <select id="select-year" onchange="changeYear(this.value)" style="background: #334155; color: white; border: 1px solid #475569; padding: 4px 10px; border-radius: 6px; font-weight: bold; font-size: 14px; cursor: pointer; outline: none;">
-                <option value="2026">2026</option>
-                <option value="2027">2027</option>
-            </select>
-            <span id="firebase-status" title="Firebase connection" class="firebase-status offline" aria-hidden="false"></span>
-        </div>
-        <div class="dropdown" style="position: relative;">
-            <div class="dropbtn" onclick="toggleDropdown()" style="color: white; font-size: 28px; cursor: pointer; padding: 10px; line-height: 1; user-select: none;">
-                &#8942;
-            </div>
-            
-            <div id="myDropdown" class="dropdown-content">
-                <div class="nav-item" id="nav-control" onclick="switchView('control-view')">PENJADWALAN</div>
-                <div class="nav-item" id="nav-dashboard" onclick="switchView('dashboard-view')">DASHBOARD LAPORAN</div>
-                <div class="nav-item" id="open-settings-btn">PENGATURAN</div>
-            </div>
-        </div>
-    </nav>
-
-    <div id="control-view" class="view active">
-         
-        <div class="employee-selector" style="padding: 20px; background: white; border-radius: 12px;">
-    
-            <h3>Manajemen Libur Karyawan</h3>
-            <h3>PT. Aplikasi Kreasi Asia</h3>
-
-            <div class="instructions" style="text-align: left; background-color: #f8fafc; padding: 15px; border-radius: 8px; border-left: 4px solid #3b82f6; margin-bottom: 20px;">
-                <p style="margin: 0; font-size: 13px; color: #475569;">
-                    <strong>💡 Cara Penggunaan:</strong><br>
-                    1. Klik <strong>Nama Karyawan</strong> lalu klik <strong>Tanggal</strong> pada kalender untuk mengisi jadwal.<br>
-                    2. Klik tombol <strong>Hapus</strong> lalu klik <strong>Tanggal</strong> untuk membatalkan jadwal.<br>
-                    3. Ketentuan libur <strong>berturut-turut</strong> ditetapkan paling banyak <strong>2 Hari.</strong> 
-                </p>
-            </div>
-
-            <div class="options-container" style="display: flex; flex-wrap: wrap; gap: 10px; justify-content: flex-start;">
-                <div class="opt" data-user="rizky"><span class="dot bg-rizky"></span> RIZKY</div>
-                <div class="opt" data-user="farhan"><span class="dot bg-farhan"></span> FARHAN</div>
-                <div class="opt" data-user="krisna"><span class="dot bg-krisna"></span> KRISNA</div>
-                <div class="opt" data-user="putri"><span class="dot bg-putri"></span> PUTRI</div>
-                <div class="opt" data-user="siliya"><span class="dot bg-siliya"></span> SILIYA</div>
-                <div class="opt" data-user="taufiq"><span class="dot bg-taufiq"></span> TAUFIQ</div>
-                <div class="opt" data-user="aprilia"><span class="dot bg-aprilia"></span> APRILIA</div>
-                
-                <div class="opt btn-delete" data-user="none">✕ Hapus</div>
-            </div>
-            
-        </div>
-        <div class="calendar-grid" id="calendar-container"></div>
+<body class="auth-pending">
+    <div id="auth-guard-loader" class="auth-guard-loader" role="status" aria-live="polite">
+        <div class="auth-spinner" aria-hidden="true"></div>
+        <p>Memeriksa sesi login...</p>
     </div>
 
-    <div id="dashboard-view" class="view">
-        <div style="display:flex; justify-content: space-between; align-items:center; margin-bottom:30px; background: white; padding: 20px; border-radius: 12px;">
-            <h2 style="margin:0; font-size: 20px;">Ringkasan Libur Bulanan</h2>
-            <select id="filter-month" onchange="updateDashboard()" style="padding:10px 15px; border-radius:8px; border: 1px solid #e2e8f0; font-weight: 600;"></select>
-        </div>
-        <div class="stats-grid" id="stats-container"></div>
-        <!-- Activity logs / riwayat perubahan -->
-        <section id="logs-section" style="margin-top: 24px;">
-            <div style="background:#fff; padding:18px; border-radius:12px; border:1px solid #e6eef8;">
-                <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:12px;">
-                    <h3 style="margin:0; font-size:16px;">Riwayat Perubahan</h3>
-                    <div style="display:flex; gap:8px; align-items:center;">
-                        <select id="log-filter-user" style="padding:6px 8px; border-radius:8px; border:1px solid #e6eef8;">
-                            <option value="">Semua Karyawan</option>
-                        </select>
-                        <select id="log-filter-type" style="padding:6px 8px; border-radius:8px; border:1px solid #e6eef8;">
-                            <option value="">Semua Tipe</option>
-                            <option value="set">Assign</option>
-                            <option value="remove">Hapus</option>
-                            <option value="user:add">Tambah User</option>
-                            <option value="user:edit">Edit User</option>
-                            <option value="user:delete">Hapus User</option>
-                        </select>
-                        <select id="log-filter-time" style="padding:6px 8px; border-radius:8px; border:1px solid #e6eef8;">
-                            <option value="">Semua Waktu</option>
-                            <option value="today">Hari Ini</option>
-                            <option value="last7">7 Hari Terakhir</option>
-                            <option value="last30">30 Hari Terakhir</option>
-                            <option value="custom">Kustom...</option>
-                        </select>
-                        <input id="log-filter-start" type="date" style="display:none; padding:6px 8px; border-radius:8px; border:1px solid #e6eef8; margin-left:6px;" />
-                        <input id="log-filter-end" type="date" style="display:none; padding:6px 8px; border-radius:8px; border:1px solid #e6eef8; margin-left:6px;" />
+    <div class="glass-nav-wrap">
+        <nav class="glass-nav" aria-label="Navigasi utama">
+            <div class="nav-brand">
+                <button type="button" id="site-title" class="brand-trigger" title="Buka Penjadwalan">
+                    <span class="brand-mark" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+                            <rect x="3" y="4" width="18" height="18" rx="3"></rect>
+                            <line x1="16" y1="2" x2="16" y2="6"></line>
+                            <line x1="8" y1="2" x2="8" y2="6"></line>
+                            <line x1="3" y1="10" x2="21" y2="10"></line>
+                        </svg>
+                    </span>
+                    <span class="brand-text">
+                        <span class="brand-title">Jadwal Libur</span>
+                        <span class="brand-sub">PT. Aplikasi Kreasi Asia</span>
+                    </span>
+                </button>
+            </div>
+
+            <div class="nav-pills" role="tablist" aria-label="Tampilan halaman">
+                <button type="button" class="nav-pill active" id="nav-pill-control" role="tab" aria-selected="true" onclick="switchView('control-view')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+                        <line x1="16" y1="2" x2="16" y2="6"></line>
+                        <line x1="8" y1="2" x2="8" y2="6"></line>
+                        <line x1="3" y1="10" x2="21" y2="10"></line>
+                    </svg>
+                    <span>Penjadwalan</span>
+                </button>
+                <button type="button" class="nav-pill" id="nav-pill-dashboard" role="tab" aria-selected="false" onclick="switchView('dashboard-view')">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="18" y1="20" x2="18" y2="10"></line>
+                        <line x1="12" y1="20" x2="12" y2="4"></line>
+                        <line x1="6" y1="20" x2="6" y2="14"></line>
+                    </svg>
+                    <span>Dashboard</span>
+                </button>
+                <button type="button" class="nav-pill" id="nav-pill-settings" aria-haspopup="dialog">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="12" cy="12" r="3"></circle>
+                        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+                    </svg>
+                    <span>Karyawan</span>
+                </button>
+            </div>
+
+            <div class="nav-actions">
+                <div class="year-select-wrap">
+                    <select id="select-year" class="year-select" aria-label="Pilih tahun" onchange="changeYear(this.value)">
+                        <option value="2026">2026</option>
+                        <option value="2027">2027</option>
+                    </select>
+                    <span class="year-select-chevron" aria-hidden="true">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">
+                            <polyline points="6 9 12 15 18 9"></polyline>
+                        </svg>
+                    </span>
+                </div>
+
+                <div class="status-chip" title="Status koneksi sinkronisasi">
+                    <span id="firebase-status" title="Firebase connection" class="firebase-status offline" aria-hidden="true"></span>
+                    <span id="firebase-status-label" class="status-label">Offline</span>
+                </div>
+
+                <button type="button" id="theme-toggle-btn" class="icon-btn" aria-label="Ubah tema tampilan" title="Ubah tema (Terang / Gelap)">
+                    <svg id="theme-icon-moon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"></path>
+                    </svg>
+                    <svg id="theme-icon-sun" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display:none;">
+                        <circle cx="12" cy="12" r="5"></circle>
+                        <line x1="12" y1="1" x2="12" y2="3"></line>
+                        <line x1="12" y1="21" x2="12" y2="23"></line>
+                        <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line>
+                        <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line>
+                        <line x1="1" y1="12" x2="3" y2="12"></line>
+                        <line x1="21" y1="12" x2="23" y2="12"></line>
+                        <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line>
+                        <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line>
+                    </svg>
+                </button>
+
+                <div class="dropdown">
+                    <button type="button" class="icon-btn dropbtn" onclick="toggleDropdown()" aria-label="Buka menu akun dan navigasi" aria-haspopup="true" aria-expanded="false" id="menu-trigger-btn">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <circle cx="12" cy="5" r="1.5"></circle>
+                            <circle cx="12" cy="12" r="1.5"></circle>
+                            <circle cx="12" cy="19" r="1.5"></circle>
+                        </svg>
+                    </button>
+
+                    <div id="myDropdown" class="dropdown-content" role="menu">
+                        <div class="nav-user-info" id="nav-user-email" title="Akun aktif"></div>
+                        <button type="button" class="nav-item active" id="nav-control" role="menuitem" onclick="switchView('control-view')">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <rect x="3" y="4" width="18" height="18" rx="2"></rect>
+                                <line x1="16" y1="2" x2="16" y2="6"></line>
+                                <line x1="8" y1="2" x2="8" y2="6"></line>
+                                <line x1="3" y1="10" x2="21" y2="10"></line>
+                            </svg>
+                            <span>Penjadwalan</span>
+                        </button>
+                        <button type="button" class="nav-item" id="nav-dashboard" role="menuitem" onclick="switchView('dashboard-view')">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <line x1="18" y1="20" x2="18" y2="10"></line>
+                                <line x1="12" y1="20" x2="12" y2="4"></line>
+                                <line x1="6" y1="20" x2="6" y2="14"></line>
+                            </svg>
+                            <span>Dashboard Laporan</span>
+                        </button>
+                        <button type="button" class="nav-item" id="open-settings-btn" role="menuitem">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
+                                <circle cx="9" cy="7" r="4"></circle>
+                                <path d="M23 21v-2a4 4 0 0 0-3-3.87"></path>
+                                <path d="M16 3.13a4 4 0 0 1 0 7.75"></path>
+                            </svg>
+                            <span>Pengaturan Karyawan</span>
+                        </button>
+                        <div class="nav-divider" role="separator"></div>
+                        <button type="button" class="nav-item nav-logout" id="logout-btn" role="menuitem" onclick="logout()">
+                            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"></path>
+                                <polyline points="16 17 21 12 16 7"></polyline>
+                                <line x1="21" y1="12" x2="9" y2="12"></line>
+                            </svg>
+                            <span>Keluar</span>
+                        </button>
                     </div>
                 </div>
-                <div id="logs-container" style="max-height:320px; overflow:auto;"></div>
             </div>
-        </section>
-
-        <!-- Settings drawer is available via the gear button in the navbar -->
+        </nav>
     </div>
 
-    <script src="firebase-config.js"></script>
-    <script src="app.js"></script>
-    <!-- Settings drawer (off-canvas) -->
+    <main>
+        <section id="control-view" class="view active" aria-label="Penjadwalan libur karyawan">
+            <div class="employee-selector glass-card">
+                <div class="selector-header">
+                    <div class="selector-titles">
+                        <h1>Manajemen Libur Karyawan</h1>
+                        <p>PT. Aplikasi Kreasi Asia · Maksimal 5 hari libur per bulan</p>
+                    </div>
+                    <div class="active-tool-pill" id="active-tool-indicator" aria-live="polite">
+                        <span class="active-tool-dot" id="active-tool-dot" aria-hidden="true"></span>
+                        <span id="active-tool-text">Memuat profil karyawan...</span>
+                    </div>
+                </div>
+
+                <div class="instructions" aria-label="Panduan penggunaan">
+                    <div class="instruction-item">
+                        <span class="instruction-step" aria-hidden="true">1</span>
+                        <span>Nama Anda terdeteksi otomatis dari akun login — langsung klik <strong>Tanggal</strong> untuk mengisi libur.</span>
+                    </div>
+                    <div class="instruction-item">
+                        <span class="instruction-step" aria-hidden="true">2</span>
+                        <span>Klik kembali <strong>Tanggal</strong> libur Anda atau aktifkan <strong>Hapus Jadwal</strong> untuk membatalkan.</span>
+                    </div>
+                    <div class="instruction-item">
+                        <span class="instruction-step" aria-hidden="true">3</span>
+                        <span>Ketentuan libur <strong>berturut-turut</strong> maksimal <strong>2 hari</strong>.</span>
+                    </div>
+                </div>
+
+                <div class="control-mode-row">
+                    <div class="action-mode-bar" role="group" aria-label="Mode penjadwalan">
+                        <button type="button" id="mode-assign-btn" class="opt active" aria-pressed="true">
+                            <span class="dot" id="mode-assign-dot" aria-hidden="true"></span>
+                            <span id="mode-assign-label">Isi Jadwal</span>
+                        </button>
+                        <button type="button" id="mode-delete-btn" class="opt btn-delete" data-user="none" aria-pressed="false">
+                            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                <polyline points="3 6 5 6 21 6"></polyline>
+                                <path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"></path>
+                                <path d="M10 11v6"></path>
+                                <path d="M14 11v6"></path>
+                            </svg>
+                            <span>Hapus Jadwal</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="options-toolbar">
+                    <span class="options-label">Legenda Warna Karyawan</span>
+                </div>
+
+                <div class="options-container legend-container" aria-label="Legenda warna karyawan"></div>
+            </div>
+
+            <div class="calendar-grid" id="calendar-container"></div>
+        </section>
+
+        <section id="dashboard-view" class="view" aria-label="Dashboard laporan libur">
+            <div class="dashboard-header glass-card">
+                <div>
+                    <h2>Ringkasan Libur Bulanan</h2>
+                    <p>Pantau distribusi kuota libur karyawan dan riwayat perubahan.</p>
+                </div>
+                <select id="filter-month" class="glass-select" aria-label="Filter bulan laporan" onchange="updateDashboard()"></select>
+            </div>
+
+            <div class="stats-grid" id="stats-container"></div>
+
+            <section id="logs-section" aria-label="Riwayat perubahan">
+                <div class="logs-card glass-card">
+                    <div class="logs-header">
+                        <h3>Riwayat Perubahan</h3>
+                        <div class="logs-filters">
+                            <select id="log-filter-user" class="glass-select" aria-label="Filter karyawan">
+                                <option value="">Semua Karyawan</option>
+                            </select>
+                            <select id="log-filter-type" class="glass-select" aria-label="Filter tipe aksi">
+                                <option value="">Semua Tipe</option>
+                                <option value="set">Assign</option>
+                                <option value="remove">Hapus</option>
+                                <option value="user:add">Tambah User</option>
+                                <option value="user:edit">Edit User</option>
+                                <option value="user:delete">Hapus User</option>
+                            </select>
+                            <select id="log-filter-time" class="glass-select" aria-label="Filter rentang waktu">
+                                <option value="">Semua Waktu</option>
+                                <option value="today">Hari Ini</option>
+                                <option value="last7">7 Hari Terakhir</option>
+                                <option value="last30">30 Hari Terakhir</option>
+                                <option value="custom">Kustom...</option>
+                            </select>
+                            <input id="log-filter-start" class="glass-input" type="date" aria-label="Tanggal mulai" style="display:none;" />
+                            <input id="log-filter-end" class="glass-input" type="date" aria-label="Tanggal akhir" style="display:none;" />
+                        </div>
+                    </div>
+                    <div id="logs-container"></div>
+                </div>
+            </section>
+        </section>
+    </main>
+
+    <!-- Settings drawer / sheet -->
     <div id="settings-overlay" class="settings-overlay" style="display:none"></div>
-    <aside id="settings-drawer" class="settings-drawer" aria-hidden="true">
+    <aside id="settings-drawer" class="settings-drawer" role="dialog" aria-modal="true" aria-labelledby="settings-drawer-title" aria-hidden="true">
         <div class="settings-drawer-inner">
-            <header style="display:flex; justify-content:space-between; align-items:center; padding:12px 16px; border-bottom:1px solid #eef2f7;">
-                <strong>Pengaturan Karyawan</strong>
-                <button id="close-settings-btn" style="background:transparent;border:none;font-size:18px;cursor:pointer">✕</button>
+            <header class="settings-header">
+                <strong id="settings-drawer-title">Pengaturan Karyawan</strong>
+                <button type="button" id="close-settings-btn" class="icon-btn" aria-label="Tutup pengaturan">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <line x1="18" y1="6" x2="6" y2="18"></line>
+                        <line x1="6" y1="6" x2="18" y2="18"></line>
+                    </svg>
+                </button>
             </header>
-            <div style="padding:16px;">
+            <div class="settings-body">
                 <div class="settings-panel">
                     <h4>Tambah / Edit Karyawan</h4>
                     <div class="settings-row">
-                        <input id="new-user-name" placeholder="Nama (tanpa spasi, contoh: anwar)" />
-                        <input id="new-user-label" placeholder="Label tampil (contoh: ANWAR)" />
-                        <input id="new-user-color" type="color" value="#6b7280" title="Pilih warna" />
-                        <button id="add-user-btn">Tambah</button>
-                        <button id="cancel-edit-btn" style="display:none; background:#f1f5f9; color:#334155; border:1px solid #e2e8f0; margin-left:6px">Batal</button>
+                        <input id="new-user-name" type="text" placeholder="ID nama (contoh: anwar)" aria-label="ID nama karyawan" />
+                        <input id="new-user-label" type="text" placeholder="Label kalender (contoh: ANWAR)" aria-label="Label tampilan karyawan" />
+                        <input id="new-user-color" type="color" value="#3b82f6" title="Pilih warna karyawan" aria-label="Pilih warna karyawan" />
                     </div>
-                    <small style="color:#64748b; display:block; margin-top:8px;">Nama digunakan untuk data (lowercase, tanpa spasi). Label akan tampil pada kalender.</small>
+                    <div class="settings-row-actions">
+                        <button type="button" id="add-user-btn" class="btn-primary">Tambah</button>
+                        <button type="button" id="cancel-edit-btn" class="btn-secondary" style="display:none;">Batal</button>
+                    </div>
+                    <small class="settings-hint">ID digunakan untuk data (huruf kecil, tanpa spasi). Label akan tampil pada kalender.</small>
                 </div>
 
-                <div id="user-list" style="margin-top:12px"></div>
+                <div id="user-list"></div>
             </div>
         </div>
     </aside>
+
+    <!-- Accessible Liquid Glass Confirmation Modal -->
+    <div id="confirm-overlay" class="confirm-overlay" role="dialog" aria-modal="true" aria-labelledby="confirm-title" aria-describedby="confirm-message" aria-hidden="true">
+        <div class="confirm-dialog">
+            <h3 id="confirm-title" class="confirm-title">Konfirmasi</h3>
+            <p id="confirm-message" class="confirm-message"></p>
+            <div class="confirm-actions">
+                <button type="button" id="confirm-cancel-btn" class="btn-secondary">Batal</button>
+                <button type="button" id="confirm-ok-btn" class="btn-primary">Ya, Lanjutkan</button>
+            </div>
+        </div>
+    </div>
+
     <!-- Toast container for non-blocking notifications -->
     <div id="toast-container" aria-live="polite" aria-atomic="true"></div>
-    <!-- Small professional footer -->
-    <footer id="site-footer" role="contentinfo"><span class="footer-inner">Jika ada kendala hubungi <strong>Admin</strong></span></footer>
+
+    <!-- Minimalist floating glass footer -->
+    <footer id="site-footer" role="contentinfo">
+        <span class="footer-inner">Jika ada kendala hubungi <strong>Admin</strong></span>
+    </footer>
+
+    <script src="firebase-config.js"></script>
+    <script src="app.js"></script>
 </body>
 </html>
