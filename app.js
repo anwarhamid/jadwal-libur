@@ -46,16 +46,15 @@ const nationalHolidays = {
 };
 
 // Default users; can be extended at runtime via settings
-let users = ["rizky", "farhan", "krisna", "putri", "siliya", "taufiq", "aprilia"];
+let users = ["rizky", "farhan", "krisna", "yusa", "siliya", "taufiq"];
 // Map name -> color (hex). Pre-seeded to match existing CSS variables/colors
 let userColors = {
     rizky: getComputedStyle(document.documentElement).getPropertyValue('--rizky').trim() || '#99727c',
     farhan: getComputedStyle(document.documentElement).getPropertyValue('--farhan').trim() || '#ffc0cb',
     krisna: getComputedStyle(document.documentElement).getPropertyValue('--krisna').trim() || '#eab308',
-    putri: getComputedStyle(document.documentElement).getPropertyValue('--putri').trim() || '#f19d60',
+    yusa: getComputedStyle(document.documentElement).getPropertyValue('--yusa').trim() || '#f19d60',
     siliya: getComputedStyle(document.documentElement).getPropertyValue('--siliya').trim() || '#70cada',
     taufiq: getComputedStyle(document.documentElement).getPropertyValue('--taufiq').trim() || '#82f160',
-    aprilia: getComputedStyle(document.documentElement).getPropertyValue('--aprilia').trim() || '#a270da'
 };
 let selectedUser = "";
 let allData = {};
@@ -85,7 +84,7 @@ function loadLogs() {
         if (raw) localLogs = JSON.parse(raw) || [];
     } catch (e) { localLogs = []; }
     // Prune local logs older than retention window
-    try { pruneLocalLogs(); } catch(e) { /* ignore */ }
+    try { pruneLocalLogs(); } catch (e) { /* ignore */ }
 }
 
 // Remove local logs older than retention window and persist
@@ -93,9 +92,9 @@ function pruneLocalLogs() {
     const now = Date.now();
     const cutoff = now - (LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000);
     const before = localLogs.length;
-    localLogs = (localLogs || []).filter(l => (l && l.ts && l.ts >= cutoff) || !l.ts );
+    localLogs = (localLogs || []).filter(l => (l && l.ts && l.ts >= cutoff) || !l.ts);
     if (localLogs.length !== before) {
-        try { localStorage.setItem('jadwal_logs', JSON.stringify(localLogs)); } catch(e){}
+        try { localStorage.setItem('jadwal_logs', JSON.stringify(localLogs)); } catch (e) { }
     }
 }
 
@@ -127,10 +126,10 @@ function showToast(message, type = 'info', duration = 4000) {
         const t = document.createElement('div'); t.className = `toast ${type}`;
         const msg = document.createElement('div'); msg.className = 'tmsg'; msg.innerText = message;
         const close = document.createElement('button'); close.className = 'tclose'; close.innerText = '×';
-        close.onclick = () => { try { t.remove(); } catch(e){} };
+        close.onclick = () => { try { t.remove(); } catch (e) { } };
         t.appendChild(msg); t.appendChild(close);
         container.appendChild(t);
-        setTimeout(() => { try { t.remove(); } catch(e){} }, duration);
+        setTimeout(() => { try { t.remove(); } catch (e) { } }, duration);
     } catch (e) { console.warn('showToast failed', e); }
 }
 
@@ -142,23 +141,23 @@ function retryPendingLog(logEntry) {
     writeFirebasePush('audit/logs', logEntry).then(() => {
         // find and clear pending flag in localLogs
         try {
-            const idx = localLogs.findIndex(l => l.ts === logEntry.ts && l.action === logEntry.action && (l.subject||'') === (logEntry.subject||''));
+            const idx = localLogs.findIndex(l => l.ts === logEntry.ts && l.action === logEntry.action && (l.subject || '') === (logEntry.subject || ''));
             if (idx !== -1) {
                 delete localLogs[idx].pending;
                 localStorage.setItem('jadwal_logs', JSON.stringify(localLogs));
             }
         } catch (e) { console.warn('retryPendingLog update failed', e); }
         // attempt pruning remote logs after successful retry
-        try { pruneOldLogsRemote(); } catch(e) { console.warn('prune after retry failed', e); }
+        try { pruneOldLogsRemote(); } catch (e) { console.warn('prune after retry failed', e); }
         showToast('Log berhasil dikirim ke server', 'success');
-        try { pruneLocalLogs(); renderLogs(); } catch(e){}
+        try { pruneLocalLogs(); renderLogs(); } catch (e) { }
     }).catch(err => {
         console.warn('retryPendingLog failed', err);
         showToast('Gagal mengirim log. Coba lagi nanti.', 'error');
     });
 }
 
-function renderLogs(limit=50) {
+function renderLogs(limit = 50) {
     const container = document.getElementById('logs-container');
     if (!container) return;
     container.innerHTML = '';
@@ -181,7 +180,7 @@ function renderLogs(limit=50) {
         let startTs = null, endTs = null;
         const now = Date.now();
         if (timeFilter === 'today') {
-            const d = new Date(); d.setHours(0,0,0,0); startTs = d.getTime(); endTs = now;
+            const d = new Date(); d.setHours(0, 0, 0, 0); startTs = d.getTime(); endTs = now;
         } else if (timeFilter === 'last7') {
             startTs = now - (7 * 24 * 60 * 60 * 1000);
             endTs = now;
@@ -191,10 +190,10 @@ function renderLogs(limit=50) {
         } else if (timeFilter === 'custom') {
             try {
                 if (startEl && startEl.value) {
-                    const s = new Date(startEl.value); s.setHours(0,0,0,0); startTs = s.getTime();
+                    const s = new Date(startEl.value); s.setHours(0, 0, 0, 0); startTs = s.getTime();
                 }
                 if (endEl && endEl.value) {
-                    const e = new Date(endEl.value); e.setHours(23,59,59,999); endTs = e.getTime();
+                    const e = new Date(endEl.value); e.setHours(23, 59, 59, 999); endTs = e.getTime();
                 }
             } catch (e) { /* ignore parse errors */ }
         }
@@ -215,11 +214,11 @@ function renderLogs(limit=50) {
         const t = document.createElement('div'); t.className = 'time'; t.innerText = new Date(l.ts).toLocaleString();
         const msg = document.createElement('div'); msg.className = 'msg';
         let human = '';
-        if (l.action === 'set') human = `${(l.subject||'').toUpperCase()} ditambahkan pada ${l.date}`;
+        if (l.action === 'set') human = `${(l.subject || '').toUpperCase()} ditambahkan pada ${l.date}`;
         else if (l.action === 'remove') human = `Penghapusan libur pada ${l.date}`;
-        else if (l.action === 'user:add') human = `Tambah user ${(l.subject||'').toUpperCase()}`;
-        else if (l.action === 'user:edit') human = `Edit user ${(l.subject||'').toUpperCase()}`;
-        else if (l.action === 'user:delete') human = `Hapus user ${(l.subject||'').toUpperCase()}`;
+        else if (l.action === 'user:add') human = `Tambah user ${(l.subject || '').toUpperCase()}`;
+        else if (l.action === 'user:edit') human = `Edit user ${(l.subject || '').toUpperCase()}`;
+        else if (l.action === 'user:delete') human = `Hapus user ${(l.subject || '').toUpperCase()}`;
         else human = `${l.action} ${l.subject || ''} ${l.date || ''}`;
         msg.innerText = human;
         left.appendChild(t); left.appendChild(msg);
@@ -229,7 +228,7 @@ function renderLogs(limit=50) {
         // If entry is pending, add a Retry button
         if (l.pending) {
             const retry = document.createElement('button'); retry.className = 'btn-retry'; retry.innerText = 'Coba Ulang';
-            retry.onclick = (ev) => { ev.stopPropagation(); try { retryPendingLog(l); } catch(e) { console.warn(e); } };
+            retry.onclick = (ev) => { ev.stopPropagation(); try { retryPendingLog(l); } catch (e) { console.warn(e); } };
             right.appendChild(retry);
         }
         item.appendChild(left); item.appendChild(right);
@@ -246,16 +245,16 @@ function addLogEntry(dateId, action, subject, meta) {
     const entry = { ts: Date.now(), date: dateId || null, action: action, subject: subject || null, meta: meta || {}, source: 'client' };
     try {
         localLogs.unshift(entry);
-        if (localLogs.length > 500) localLogs = localLogs.slice(0,500);
+        if (localLogs.length > 500) localLogs = localLogs.slice(0, 500);
         localStorage.setItem('jadwal_logs', JSON.stringify(localLogs));
     } catch (e) { console.warn('addLogEntry local save failed', e); }
     if (db) {
         writeFirebasePush('audit/logs', entry).then(() => {
             // After pushing, attempt remote pruning to enforce retention
-            try { pruneOldLogsRemote(); } catch(e) { console.warn('prune after push failed', e); }
-        }).catch(() => { try { localLogs[0].pending = true; localStorage.setItem('jadwal_logs', JSON.stringify(localLogs)); } catch(e){} });
+            try { pruneOldLogsRemote(); } catch (e) { console.warn('prune after push failed', e); }
+        }).catch(() => { try { localLogs[0].pending = true; localStorage.setItem('jadwal_logs', JSON.stringify(localLogs)); } catch (e) { } });
     }
-    try { renderLogs(); } catch(e){}
+    try { renderLogs(); } catch (e) { }
 }
 
 
@@ -322,12 +321,12 @@ function renderCalendar() {
         const totalDays = new Date(currentYear, m + 1, 0).getDate();
         for (let i = 0; i < firstDay; i++) daysDiv.innerHTML += `<div class="day empty"></div>`;
         for (let d = 1; d <= totalDays; d++) {
-            const dateId = `${currentYear}-${String(m+1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+            const dateId = `${currentYear}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
             const dayEl = document.createElement('div');
             dayEl.className = 'day';
-            
+
             const userData = allData[dateId];
-            const holidayName = nationalHolidays[dateId]; 
+            const holidayName = nationalHolidays[dateId];
 
             // A. Atur Background jika dipilih karyawan
             if (userData) {
@@ -344,7 +343,7 @@ function renderCalendar() {
             if (holidayName) {
                 dayEl.style.color = "red";
                 dayEl.style.fontWeight = "bold";
-                dayEl.title = holidayName; 
+                dayEl.title = holidayName;
             }
 
             // C. Tampilkan keduanya secara bertumpuk (Stacked)
@@ -352,10 +351,10 @@ function renderCalendar() {
                 <span class="date-num" style="${holidayName ? 'color: red; font-weight: bold;' : ''}">${d}</span>
                 <div class="label-container">
                     ${holidayName ? `<span class="holiday-label">${holidayName}</span>` : ''}
-                    ${userData ? `<span class="user-label">${(userDataLabelMap && userDataLabelMap[ userData ]) ? userDataLabelMap[userData] : userData.toUpperCase()}</span>` : ''}
+                    ${userData ? `<span class="user-label">${(userDataLabelMap && userDataLabelMap[userData]) ? userDataLabelMap[userData] : userData.toUpperCase()}</span>` : ''}
                 </div>
             `;
-            
+
             dayEl.onclick = () => {
                 // 0. VALIDASI: Pastikan user sudah memilih nama karyawan atau tombol Hapus
                 if (!selectedUser) {
@@ -365,7 +364,7 @@ function renderCalendar() {
 
                 // 1. LOGIKA HAPUS (HARUS DI PALING ATAS)
                 if (selectedUser === 'none') {
-                    if (allData[dateId]) { 
+                    if (allData[dateId]) {
                         const yakinHapus = confirm(`Apakah anda tidak jadi libur di tanggal ${d} ${months[m]} ${currentYear}?`);
                         if (yakinHapus) {
                             writeFirebaseRemove('holidays/' + dateId)
@@ -374,7 +373,7 @@ function renderCalendar() {
                                     if (allData[dateId]) delete allData[dateId];
                                     renderCalendar();
                                     updateDashboard();
-                                    addLogEntry(dateId, 'remove', null, {pending:true});
+                                    addLogEntry(dateId, 'remove', null, { pending: true });
                                 });
                         }
                     }
@@ -390,7 +389,7 @@ function renderCalendar() {
                 // 3. HITUNG KUOTA BULANAN
                 let count = 0;
                 const currentMonthPrefix = `${currentYear}-${String(m + 1).padStart(2, '0')}`;
-                
+
                 Object.keys(allData).forEach(date => {
                     if (date.startsWith(currentMonthPrefix) && allData[date] === selectedUser) {
                         count++;
@@ -414,11 +413,11 @@ function renderCalendar() {
                             allData[dateId] = selectedUser;
                             renderCalendar();
                             updateDashboard();
-                            addLogEntry(dateId, 'set', selectedUser, {pending:true});
+                            addLogEntry(dateId, 'set', selectedUser, { pending: true });
                         });
                 }
             };
-            
+
             daysDiv.appendChild(dayEl);
         }
         box.appendChild(daysDiv);
@@ -506,7 +505,7 @@ function renderUserOptions() {
 
     // Reattach handlers: for normal opts and for the delete button
     container.querySelectorAll('.opt').forEach(opt => {
-        opt.onclick = function() {
+        opt.onclick = function () {
             document.querySelectorAll('.opt').forEach(o => o.classList.remove('active'));
             this.classList.add('active');
             selectedUser = this.dataset.user;
@@ -516,26 +515,26 @@ function renderUserOptions() {
 
 // Contrast utilities (WCAG) — return contrast ratio and recommended text color
 function hexToRgb(hex) {
-    const h = hex.replace('#','');
-    const bigint = parseInt(h.length===3? h.split('').map(c=>c+c).join(''): h,16);
+    const h = hex.replace('#', '');
+    const bigint = parseInt(h.length === 3 ? h.split('').map(c => c + c).join('') : h, 16);
     return { r: (bigint >> 16) & 255, g: (bigint >> 8) & 255, b: bigint & 255 };
 }
-function luminance(r,g,b) {
-    const a = [r,g,b].map(v => {
+function luminance(r, g, b) {
+    const a = [r, g, b].map(v => {
         v /= 255;
-        return v <= 0.03928 ? v/12.92 : Math.pow((v+0.055)/1.055,2.4);
+        return v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4);
     });
-    return 0.2126*a[0] + 0.7152*a[1] + 0.0722*a[2];
+    return 0.2126 * a[0] + 0.7152 * a[1] + 0.0722 * a[2];
 }
 function contrastRatio(hex1, hex2) {
     const c1 = hexToRgb(hex1); const c2 = hexToRgb(hex2);
-    const L1 = luminance(c1.r,c1.g,c1.b); const L2 = luminance(c2.r,c2.g,c2.b);
-    const light = Math.max(L1,L2); const dark = Math.min(L1,L2);
+    const L1 = luminance(c1.r, c1.g, c1.b); const L2 = luminance(c2.r, c2.g, c2.b);
+    const light = Math.max(L1, L2); const dark = Math.min(L1, L2);
     return (light + 0.05) / (dark + 0.05);
 }
 function recommendedTextColor(bgHex) {
-    const whiteRatio = contrastRatio(bgHex,'#ffffff');
-    const blackRatio = contrastRatio(bgHex,'#000000');
+    const whiteRatio = contrastRatio(bgHex, '#ffffff');
+    const blackRatio = contrastRatio(bgHex, '#000000');
     return whiteRatio >= blackRatio ? '#ffffff' : '#000000';
 }
 
@@ -649,10 +648,10 @@ function saveUsersToStorage() {
 
 // Add a new user (name: id string, label: display, color: hex)
 function addUser(name, label, color) {
-    if (!name) return { ok:false, msg: 'Nama user diperlukan' };
+    if (!name) return { ok: false, msg: 'Nama user diperlukan' };
     const key = name.toLowerCase().replace(/\s+/g, '-');
-    if (!/^[a-z0-9_-]{2,24}$/.test(key)) return { ok:false, msg: 'Nama hanya huruf/angka/-/_ (2-24 karakter)' };
-    if (users.includes(key)) return { ok:false, msg: 'User sudah ada' };
+    if (!/^[a-z0-9_-]{2,24}$/.test(key)) return { ok: false, msg: 'Nama hanya huruf/angka/-/_ (2-24 karakter)' };
+    if (users.includes(key)) return { ok: false, msg: 'User sudah ada' };
     users.push(key);
     userColors[key] = color || '#777';
     userDataLabelMap[key] = label || key.toUpperCase();
@@ -661,17 +660,17 @@ function addUser(name, label, color) {
     renderUserList();
     renderCalendar();
     addLogEntry(null, 'user:add', key);
-    return { ok:true };
+    return { ok: true };
 }
 
 // Edit existing user
 function editUser(oldKey, name, label, color) {
-    if (!oldKey) return { ok:false, msg: 'User tidak ditemukan' };
+    if (!oldKey) return { ok: false, msg: 'User tidak ditemukan' };
     const newKey = name.toLowerCase().replace(/\s+/g, '-');
-    if (!/^[a-z0-9_-]{2,24}$/.test(newKey)) return { ok:false, msg: 'Nama hanya huruf/angka/-/_ (2-24 karakter)' };
-    if (newKey !== oldKey && users.includes(newKey)) return { ok:false, msg: 'Nama baru sudah ada' };
+    if (!/^[a-z0-9_-]{2,24}$/.test(newKey)) return { ok: false, msg: 'Nama hanya huruf/angka/-/_ (2-24 karakter)' };
+    if (newKey !== oldKey && users.includes(newKey)) return { ok: false, msg: 'Nama baru sudah ada' };
     const idx = users.indexOf(oldKey);
-    if (idx === -1) return { ok:false, msg: 'User tidak ditemukan' };
+    if (idx === -1) return { ok: false, msg: 'User tidak ditemukan' };
     users[idx] = newKey;
     userColors[newKey] = color || userColors[oldKey] || '#777';
     userDataLabelMap[newKey] = label || userDataLabelMap[oldKey] || newKey.toUpperCase();
@@ -681,7 +680,7 @@ function editUser(oldKey, name, label, color) {
         Object.keys(allData).forEach(date => {
             if (allData[date] === oldKey) {
                 allData[date] = newKey;
-                if (db) writeFirebaseSet('holidays/' + date, newKey).catch(()=>{});
+                if (db) writeFirebaseSet('holidays/' + date, newKey).catch(() => { });
             }
         });
     }
@@ -689,21 +688,21 @@ function editUser(oldKey, name, label, color) {
     renderUserOptions();
     renderUserList();
     renderCalendar();
-    addLogEntry(null, 'user:edit', newKey, {oldKey: oldKey});
-    return { ok:true };
+    addLogEntry(null, 'user:edit', newKey, { oldKey: oldKey });
+    return { ok: true };
 }
 
 // Delete user
 function deleteUser(key) {
     const idx = users.indexOf(key);
-    if (idx === -1) return { ok:false, msg: 'User tidak ditemukan' };
+    if (idx === -1) return { ok: false, msg: 'User tidak ditemukan' };
     users.splice(idx, 1);
     delete userColors[key];
     delete userDataLabelMap[key];
     Object.keys(allData).forEach(date => {
         if (allData[date] === key) {
             delete allData[date];
-            if (db) writeFirebaseRemove('holidays/' + date).catch(()=>{});
+            if (db) writeFirebaseRemove('holidays/' + date).catch(() => { });
         }
     });
     saveUsersToStorage();
@@ -711,7 +710,7 @@ function deleteUser(key) {
     renderUserList();
     renderCalendar();
     addLogEntry(null, 'user:delete', key);
-    return { ok:true };
+    return { ok: true };
 }
 
 function updateDashboard() {
@@ -790,7 +789,7 @@ function init() {
         if (endEl) endEl.onchange = () => renderLogs();
         // ensure date inputs hidden by default
         hideDateInputs();
-    } catch(e){}
+    } catch (e) { }
     renderLogs();
     // One-time check: if db exists but not connected yet, warn the user
     if (db) {
@@ -804,12 +803,12 @@ function init() {
     }
     const filterMonth = document.getElementById('filter-month');
     months.forEach((m, idx) => {
-        filterMonth.innerHTML += `<option value="${String(idx+1).padStart(2, '0')}">${m}</option>`;
+        filterMonth.innerHTML += `<option value="${String(idx + 1).padStart(2, '0')}">${m}</option>`;
     });
     filterMonth.value = String(new Date().getMonth() + 1).padStart(2, '0');
 
     document.querySelectorAll('.opt').forEach(opt => {
-        opt.onclick = function() {
+        opt.onclick = function () {
             document.querySelectorAll('.opt').forEach(o => o.classList.remove('active'));
             this.classList.add('active');
             selectedUser = this.dataset.user;
@@ -828,7 +827,7 @@ function init() {
         }
     } catch (e) { /* ignore */ }
     // Ensure calendar is rendered initially
-    try { renderCalendar(); } catch(e) {}
+    try { renderCalendar(); } catch (e) { }
 
     // Wire settings drawer toggle buttons.
     const openBtn = document.getElementById('open-settings-btn');
@@ -838,13 +837,13 @@ function init() {
         try { renderUserOptions(); } catch (e) { /* ignore if not present yet */ }
         try { renderUserList(); } catch (e) { /* ignore if not present yet */ }
         if (overlayEl) overlayEl.style.display = 'block';
-        if (drawerEl) drawerEl.setAttribute('aria-hidden','false');
+        if (drawerEl) drawerEl.setAttribute('aria-hidden', 'false');
     }
     function hideDrawer() {
         const overlayEl = document.getElementById('settings-overlay');
         const drawerEl = document.getElementById('settings-drawer');
         if (overlayEl) overlayEl.style.display = 'none';
-        if (drawerEl) drawerEl.setAttribute('aria-hidden','true');
+        if (drawerEl) drawerEl.setAttribute('aria-hidden', 'true');
     }
     if (openBtn) openBtn.onclick = showDrawer;
     document.addEventListener('click', (e) => {
@@ -915,16 +914,16 @@ function init() {
             const val = snap.val();
             if (!val) return;
             const cutoff = Date.now() - (LOG_RETENTION_DAYS * 24 * 60 * 60 * 1000);
-            const remoteAll = Object.entries(val || {}).map(([k,v]) => v).filter(r => r && r.ts && r.ts >= cutoff);
+            const remoteAll = Object.entries(val || {}).map(([k, v]) => v).filter(r => r && r.ts && r.ts >= cutoff);
             const map = {};
-            localLogs.forEach(l => { const k = `${l.ts}|${l.action}|${l.subject}`; map[k]=l; });
-            remoteAll.forEach(r => { const k = `${r.ts}|${r.action}|${r.subject}`; if (!map[k]) map[k]=r; });
-            const merged = Object.values(map).sort((a,b)=>b.ts - a.ts).slice(0,500);
+            localLogs.forEach(l => { const k = `${l.ts}|${l.action}|${l.subject}`; map[k] = l; });
+            remoteAll.forEach(r => { const k = `${r.ts}|${r.action}|${r.subject}`; if (!map[k]) map[k] = r; });
+            const merged = Object.values(map).sort((a, b) => b.ts - a.ts).slice(0, 500);
             localLogs = merged;
-            try { pruneLocalLogs(); localStorage.setItem('jadwal_logs', JSON.stringify(localLogs)); } catch(e){}
+            try { pruneLocalLogs(); localStorage.setItem('jadwal_logs', JSON.stringify(localLogs)); } catch (e) { }
             renderLogs();
         });
-    } catch(e){ console.warn('audit logs listener failed', e); }
+    } catch (e) { console.warn('audit logs listener failed', e); }
 
     // Listen for holidays updates
     db.ref('holidays').on('value', (snapshot) => {
@@ -964,11 +963,11 @@ function init() {
                     });
                     uf.value = sel;
                 }
-            } catch(e){}
+            } catch (e) { }
         }
     });
     // Run one-time remote pruning to enforce retention policy
-    try { pruneOldLogsRemote(); } catch(e){ console.warn('initial prune failed', e); }
+    try { pruneOldLogsRemote(); } catch (e) { console.warn('initial prune failed', e); }
 }
 init();
 
@@ -979,7 +978,7 @@ function toggleDropdown() {
 }
 
 // Menutup dropdown jika user mengklik area lain di layar
-window.onclick = function(event) {
+window.onclick = function (event) {
     if (!event.target.matches('.dropbtn')) {
         const dropdowns = document.getElementsByClassName("dropdown-content");
         for (let i = 0; i < dropdowns.length; i++) {
@@ -1014,11 +1013,11 @@ function switchView(viewId) {
 
     const dd = document.getElementById("myDropdown");
     if (dd) dd.classList.remove("show");
-    
+
     try {
         const overlay = document.getElementById('settings-overlay');
         const drawer = document.getElementById('settings-drawer');
         if (overlay) overlay.style.display = 'none';
-        if (drawer) drawer.setAttribute && drawer.setAttribute('aria-hidden','true');
+        if (drawer) drawer.setAttribute && drawer.setAttribute('aria-hidden', 'true');
     } catch (e) { /* ignore */ }
 }
